@@ -19,15 +19,16 @@ from dataclasses import dataclass
 
 from core.version import USER_AGENT, __version__
 
-LATEST_API = "https://api.github.com/repos/ingelibre/ingetrazo/releases/latest"
-RELEASES_PAGE = "https://github.com/ingelibre/ingetrazo/releases"
+_UPDATE_REPO = os.environ.get("PLYTEC_UPDATE_REPO", "plytec/plytec-studio")
+LATEST_API = f"https://api.github.com/repos/{_UPDATE_REPO}/releases/latest"
+RELEASES_PAGE = f"https://github.com/{_UPDATE_REPO}/releases"
 
 KEY_AUTO = "updates/check_at_start"
 KEY_LAST = "updates/last_check"
 KEY_SKIPPED = "updates/skipped_version"
 
-#: At most one look a day: it is a courtesy, and GitHub limits anonymous calls.
-MIN_SECONDS_BETWEEN_CHECKS = 24 * 3600
+#: Check on every application launch (non-blocking background thread).
+MIN_SECONDS_BETWEEN_CHECKS = 0
 TIMEOUT = 8.0
 _MAX_BYTES = 2_000_000
 
