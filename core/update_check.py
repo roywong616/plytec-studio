@@ -19,7 +19,7 @@ from dataclasses import dataclass
 
 from core.version import USER_AGENT, __version__
 
-_UPDATE_REPO = os.environ.get("PLYTEC_UPDATE_REPO", "plytec/plytec-studio")
+_UPDATE_REPO = os.environ.get("PLYTEC_UPDATE_REPO", "roywong616/plytec-studio")
 LATEST_API = f"https://api.github.com/repos/{_UPDATE_REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{_UPDATE_REPO}/releases"
 
