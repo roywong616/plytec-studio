@@ -467,7 +467,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name='ingetrazo',
+    name='PLYTEC Studio',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -521,7 +521,7 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name='ingetrazo',
+    name='PLYTEC Studio',
 )
 
 # ── macOS: wrap the onedir COLLECT as a double-clickable .app ────────────────
@@ -533,12 +533,12 @@ if sys.platform == 'darwin':
     mac_icon = ROOT / 'resources' / 'icons' / 'ingetrazo.icns'
     app = BUNDLE(
         coll,
-        name='IngeTrazo.app',
+        name='PLYTEC Studio.app',
         icon=str(mac_icon) if mac_icon.exists() else None,
-        bundle_identifier='com.ingetrazo.IngeTrazo',
+        bundle_identifier='com.plytec.PlytecStudio',
         info_plist={
-            'CFBundleName': 'IngeTrazo',
-            'CFBundleDisplayName': 'IngeTrazo',
+            'CFBundleName': 'PLYTEC Studio',
+            'CFBundleDisplayName': 'PLYTEC Studio',
             'CFBundleShortVersionString': _version,
             'CFBundleVersion': _version,
             'NSHighResolutionCapable': True,

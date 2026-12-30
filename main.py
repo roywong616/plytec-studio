@@ -724,7 +724,7 @@ def _headless_app():
     _configure_surface_format()
     _share_gl_contexts()
     app = _App(sys.argv[:1])
-    app.setApplicationName("IngeTrazo")
+    app.setApplicationName("PLYTEC Studio")
     app.setOrganizationName("IngeTrazo")
     _init_language()
     return app
@@ -963,7 +963,7 @@ def main() -> int:
     _share_gl_contexts()
     app = _App(sys.argv)
     app.setProperty("platform_forced", platform_forced)
-    app.setApplicationName("IngeTrazo")
+    app.setApplicationName("PLYTEC Studio")
     app.setOrganizationName("IngeTrazo")
     app.setProperty("gpu_pref", gpu_pref)
     # A driver that cannot serve the format we just asked for takes the
