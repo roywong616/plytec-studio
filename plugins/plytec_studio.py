@@ -544,14 +544,16 @@ class PlytecStudioPanel(QWidget):
         self.status_lbl.setText(msg_holder[0])
         self.refresh_takeoff()
 
-    # --- Tab 2: Live BIM & Formwork Quantity Takeoff ---
+    # --- Tab 2: Fredo-style Formwork, Temporary Works & BIM Area Takeoff ---
     def _build_takeoff_tab(self) -> QWidget:
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setSpacing(6)
 
+        # Top action bar
         bar = QHBoxLayout()
-        btn_ref = QPushButton("Refresh Quantities")
+        btn_ref = QPushButton("Scan Areas")
+        btn_ref.setStyleSheet("font-weight: 700;")
         btn_ref.clicked.connect(self.refresh_takeoff)
         btn_csv = QPushButton("Export BOQ CSV…")
         btn_csv.clicked.connect(self._export_csv)
@@ -559,60 +561,157 @@ class PlytecStudioPanel(QWidget):
         bar.addWidget(btn_csv)
         lay.addLayout(bar)
 
-        self.boq_summary = QLabel("Click Refresh to compute BIM quantities.")
+        # Group By + Scope controls
+        ctrl = QHBoxLayout()
+        ctrl.addWidget(QLabel("Group by:"))
+        self.boq_groupby = QComboBox()
+        self.boq_groupby.addItems(["Formwork Type", "BIM / IFC Class", "Material", "Layer"])
+        self.boq_groupby.currentIndexChanged.connect(self.refresh_takeoff)
+        ctrl.addWidget(self.boq_groupby, 1)
+        lay.addLayout(ctrl)
+
+        # PLYTEC Equipment Estimator parameters
+        est_box = QGroupBox("PLYTEC Equipment Estimator")
+        ef = QHBoxLayout(est_box)
+        ef.setSpacing(4)
+        self.est_panel_m2 = self._dspin(0.5, 20.0, 3.24, 0.25, "", " m²/pnl")
+        self.est_tie_m2 = self._dspin(0.2, 5.0, 0.81, 0.1, "", " m²/tie")
+        self.est_prop_m2 = self._dspin(0.5, 10.0, 2.25, 0.25, "", " m²/prop")
+        for sp in (self.est_panel_m2, self.est_tie_m2, self.est_prop_m2):
+            sp.valueChanged.connect(self.refresh_takeoff)
+            ef.addWidget(sp)
+        lay.addWidget(est_box)
+
+        self.boq_summary = QLabel("Click Scan Areas to classify formwork, soffits & BIM quantities.")
         self.boq_summary.setWordWrap(True)
         lay.addWidget(self.boq_summary)
 
         self.boq_table = QTableWidget(0, 4)
-        self.boq_table.setHorizontalHeaderLabels(["Element", "IFC Class", "Area (m²)", "Vol (m³)"])
+        self.boq_table.setHorizontalHeaderLabels(["Category / Group", "Faces", "Area (m²)", "Share (%)"])
         self.boq_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.boq_table.setEditTriggers(QTableWidget.NoEditTriggers)
         lay.addWidget(self.boq_table, 1)
         return w
 
+    @staticmethod
+    def _face_area_and_nz(face) -> tuple[float, float]:
+        verts = getattr(face, "vertices", None) or []
+        if len(verts) < 3:
+            return 0.0, 0.0
+        p0 = verts[0]
+        sx = sy = sz = 0.0
+        for i in range(1, len(verts) - 1):
+            a = verts[i]
+            b = verts[i + 1]
+            ux, uy, uz = a.x() - p0.x(), a.y() - p0.y(), a.z() - p0.z()
+            vx, vy, vz = b.x() - p0.x(), b.y() - p0.y(), b.z() - p0.z()
+            sx += uy * vz - uz * vy
+            sy += uz * vx - ux * vz
+            sz += ux * vy - uy * vx
+        mag = math.sqrt(sx * sx + sy * sy + sz * sz)
+        if mag <= 1e-12:
+            return 0.0, 0.0
+        return 0.5 * mag, sz / mag
+
+    @staticmethod
+    def _classify_formwork(nz: float) -> str:
+        if nz < -0.85:
+            return "Slab / Beam Soffit Formwork"
+        if abs(nz) < 0.15:
+            return "Wall / Column Side Formwork"
+        if nz > 0.85:
+            return "Top Pour / Trowel Surface"
+        return "Sloped / Raking Surface"
+
     def refresh_takeoff(self):
         scene = self._get_scene()
         if scene is None:
             return
+
+        mode = self.boq_groupby.currentText() if hasattr(self, "boq_groupby") else "Formwork Type"
+        buckets: dict[str, list] = {}  # key -> [face_count, area_m2]
+        fw_totals = {"side": 0.0, "soffit": 0.0, "top": 0.0, "sloped": 0.0}
+
+        def visit_mesh(mesh_obj, group_obj=None):
+            if mesh_obj is None:
+                return
+            g_ifc = (getattr(group_obj, "ifc", None) or {}).get("class") if group_obj else None
+            g_layer = getattr(group_obj, "layer", None) if group_obj else None
+            for face in getattr(mesh_obj, "faces", []) or []:
+                area, nz = self._face_area_and_nz(face)
+                if area <= 1e-9:
+                    continue
+                if nz < -0.85:
+                    fw_totals["soffit"] += area
+                elif abs(nz) < 0.15:
+                    fw_totals["side"] += area
+                elif nz > 0.85:
+                    fw_totals["top"] += area
+                else:
+                    fw_totals["sloped"] += area
+
+                attrs = getattr(face, "attrs", None) or {}
+                if mode == "Formwork Type":
+                    key = self._classify_formwork(nz)
+                elif mode == "BIM / IFC Class":
+                    key = (attrs.get("ifc") or {}).get("class") or g_ifc or "Untagged Geometry"
+                elif mode == "Material":
+                    key = attrs.get("mat") or ("Colored" if attrs.get("color") else "Default")
+                else:
+                    key = attrs.get("layer") or g_layer or "Default"
+
+                rec = buckets.setdefault(str(key), [0, 0.0])
+                rec[0] += 1
+                rec[1] += area
+
+        def visit_group(g):
+            visit_mesh(getattr(g, "mesh", None), g)
+            for sub in getattr(g, "groups", []) or []:
+                visit_group(sub)
+
+        visit_mesh(getattr(scene, "loose_mesh", None), None)
+        for g in getattr(scene, "groups", []) or []:
+            visit_group(g)
+
+        tot_area = sum(v[1] for v in buckets.values())
         objs = bim.collect_objects(scene)
+        tot_vol = sum(float(getattr(o, "volume", 0.0) or 0.0) for o in objs if getattr(o, "volume", None) is not None)
+
         self._last_boq_rows = []
         self.boq_table.setRowCount(0)
-        tot_area = 0.0
-        tot_vol = 0.0
-        for obj in objs:
-            name = getattr(obj, "name", "") or "Unnamed"
-            cls = getattr(obj, "ifc_class", "") or getattr(obj, "cls", "IfcBuildingElementProxy")
-            area = float(getattr(obj, "area", 0.0) or 0.0)
-            vol = getattr(obj, "volume", None)
-            tot_area += area
-            if vol is not None:
-                tot_vol += float(vol)
+        for key, (cnt, area) in sorted(buckets.items(), key=lambda kv: kv[1][1], reverse=True):
+            pct = (area / tot_area * 100.0) if tot_area > 0 else 0.0
             row_idx = self.boq_table.rowCount()
             self.boq_table.insertRow(row_idx)
-            self.boq_table.setItem(row_idx, 0, QTableWidgetItem(str(name)))
-            self.boq_table.setItem(row_idx, 1, QTableWidgetItem(str(cls)))
+            self.boq_table.setItem(row_idx, 0, QTableWidgetItem(key))
+            self.boq_table.setItem(row_idx, 1, QTableWidgetItem(str(cnt)))
             self.boq_table.setItem(row_idx, 2, QTableWidgetItem(f"{area:.2f}"))
-            self.boq_table.setItem(row_idx, 3, QTableWidgetItem(f"{vol:.4f}" if vol is not None else "Open"))
+            self.boq_table.setItem(row_idx, 3, QTableWidgetItem(f"{pct:.1f}%"))
             self._last_boq_rows.append({
-                "name": name, "ifc_class": cls,
+                "category": key,
+                "faces": cnt,
                 "area_m2": round(area, 3),
-                "volume_m3": round(float(vol), 4) if vol is not None else "",
+                "share_pct": round(pct, 1),
             })
 
-        rebar_est = tot_vol * 135.0
+        panels = math.ceil(fw_totals["side"] / max(self.est_panel_m2.value(), 0.1)) if fw_totals["side"] > 0 else 0
+        ties = math.ceil(fw_totals["side"] / max(self.est_tie_m2.value(), 0.1)) if fw_totals["side"] > 0 else 0
+        props = math.ceil(fw_totals["soffit"] / max(self.est_prop_m2.value(), 0.1)) if fw_totals["soffit"] > 0 else 0
+
         self.boq_summary.setText(
-            f"<b>{len(objs)} BIM objects</b> · Area: <b>{tot_area:.2f} m²</b> · "
-            f"Watertight Vol: <b>{tot_vol:.3f} m³</b> · Est. Rebar: <b>{rebar_est:.0f} kg</b>"
+            f"<b>Total Area: {tot_area:.2f} m²</b> · Watertight Vol: <b>{tot_vol:.3f} m³</b><br>"
+            f"Side Formwork: <b>{fw_totals['side']:.2f} m²</b> (~{panels} panels, ~{ties} ties) · "
+            f"Soffit: <b>{fw_totals['soffit']:.2f} m²</b> (~{props} props)"
         )
 
     def _export_csv(self):
         if not self._last_boq_rows:
             self.refresh_takeoff()
-        path, _ = QFileDialog.getSaveFileName(self, "Export PLYTEC BOQ CSV", "plytec_boq.csv", "CSV Files (*.csv)")
+        path, _ = QFileDialog.getSaveFileName(self, "Export PLYTEC Formwork BOQ CSV", "plytec_formwork_boq.csv", "CSV Files (*.csv)")
         if not path:
             return
         with Path(path).open("w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=["name", "ifc_class", "area_m2", "volume_m3"])
+            writer = csv.DictWriter(f, fieldnames=["category", "faces", "area_m2", "share_pct"])
             writer.writeheader()
             writer.writerows(self._last_boq_rows)
         self.status_lbl.setText(f"Exported {len(self._last_boq_rows)} BOQ rows to {Path(path).name}")
