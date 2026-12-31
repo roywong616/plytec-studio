@@ -46,6 +46,7 @@ jobs:
           pip install -r requirements.txt pyinstaller
       - name: Build PLYTEC Studio (macOS)
         run: |
+          python -m core.macos_accessibility
           pyinstaller --noconfirm ingetrazo.spec
       - name: Package DMG
         run: |
