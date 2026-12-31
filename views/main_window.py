@@ -12549,6 +12549,9 @@ class MainWindow(QMainWindow):
                             r = item[1]
                             x0, y0, x1, y1 = r.x0 * pt_to_m, (h_pt - r.y1) * pt_to_m, r.x1 * pt_to_m, (h_pt - r.y0) * pt_to_m
                             segs.extend([(x0, y0, x1, y0), (x1, y0, x1, y1), (x1, y1, x0, y1), (x0, y1, x0, y0)])
+                        elif kind == "c":  # cubic bezier (p1, p2, p3, p4) -> chord for endpoint snapping
+                            p1, p4 = item[1], item[4]
+                            segs.append((p1.x * pt_to_m, (h_pt - p1.y) * pt_to_m, p4.x * pt_to_m, (h_pt - p4.y) * pt_to_m))
                 if segs:
                     def _add_pdf_vectors(scene):
                         if not any(ly.name == "PLYTEC_PDF_Vectors" for ly in scene.layers):
