@@ -12507,7 +12507,7 @@ class MainWindow(QMainWindow):
             return self._import_pdf_path(path)
 
     def _import_pdf_path(self, path: Path) -> bool:
-        """Render page 1 of a PDF plan as a reference image AND extract vector snap edges."""
+        """Render page 1 of a PDF plan as a reference image AND extract clean vector snap edges."""
         try:
             import tempfile
             from PySide6.QtCore import QSize
@@ -12528,42 +12528,65 @@ class MainWindow(QMainWindow):
             tmp = Path(tempfile.gettempdir()) / f"plytec_pdf_{path.stem}.png"
             img.save(str(tmp), "PNG")
 
-            # Extract vector linework from PDF for real endpoint/midpoint/intersection snapping
+            # Extract clean vector linework from PDF for real endpoint/midpoint/intersection snapping
             try:
-                import fitz  # PyMuPDF
+                import pymupdf as fitz  # PyMuPDF
+                from core.group import Group
                 from core.history import SnapshotImport
                 from core.layers import Layer
+                from core.mesh import Mesh
+
                 pdf = fitz.open(str(path))
                 page = pdf[0]
                 drawings = page.get_drawings()
-                # Convert PDF points (72 dpi) -> metres at 1:100 architectural scale (1 pt = 0.0352778 m)
+                # 1:100 architectural scale: 1 PDF pt (1/72 in) -> 0.0352778 m
                 pt_to_m = 0.0254 / 72.0 * 100.0
+                min_seg_m = 0.02  # skip tiny <2cm micro-strokes (text/hatch noise)
+                seen = set()
                 segs = []
+
+                def _push(x0, y0, x1, y1):
+                    if math.hypot(x1 - x0, y1 - y0) < min_seg_m:
+                        return
+                    a = (round(x0, 4), round(y0, 4))
+                    b = (round(x1, 4), round(y1, 4))
+                    key = (a, b) if a <= b else (b, a)
+                    if key not in seen:
+                        seen.add(key)
+                        segs.append((x0, y0, x1, y1))
+
                 for d in drawings:
                     for item in d.get("items", []):
                         kind = item[0]
-                        if kind == "l":  # line (p1, p2)
+                        if kind == "l":
                             p1, p2 = item[1], item[2]
-                            segs.append((p1.x * pt_to_m, (h_pt - p1.y) * pt_to_m, p2.x * pt_to_m, (h_pt - p2.y) * pt_to_m))
-                        elif kind == "re":  # rectangle
+                            _push(p1.x * pt_to_m, (h_pt - p1.y) * pt_to_m, p2.x * pt_to_m, (h_pt - p2.y) * pt_to_m)
+                        elif kind == "re":
                             r = item[1]
                             x0, y0, x1, y1 = r.x0 * pt_to_m, (h_pt - r.y1) * pt_to_m, r.x1 * pt_to_m, (h_pt - r.y0) * pt_to_m
-                            segs.extend([(x0, y0, x1, y0), (x1, y0, x1, y1), (x1, y1, x0, y1), (x0, y1, x0, y0)])
-                        elif kind == "c":  # cubic bezier (p1, p2, p3, p4) -> chord for endpoint snapping
+                            _push(x0, y0, x1, y0)
+                            _push(x1, y0, x1, y1)
+                            _push(x1, y1, x0, y1)
+                            _push(x0, y1, x0, y0)
+                        elif kind == "c":
                             p1, p4 = item[1], item[4]
-                            segs.append((p1.x * pt_to_m, (h_pt - p1.y) * pt_to_m, p4.x * pt_to_m, (h_pt - p4.y) * pt_to_m))
+                            _push(p1.x * pt_to_m, (h_pt - p1.y) * pt_to_m, p4.x * pt_to_m, (h_pt - p4.y) * pt_to_m)
+
                 if segs:
                     def _add_pdf_vectors(scene):
                         if not any(ly.name == "PLYTEC_PDF_Vectors" for ly in scene.layers):
                             scene.layers.append(Layer("PLYTEC_PDF_Vectors"))
-                        for x0, y0, x1, y1 in segs[:15000]:
-                            if abs(x1 - x0) + abs(y1 - y0) > 1e-5:
-                                e = scene.loose_mesh.add_edge(QVector3D(x0, y0, 0.0), QVector3D(x1, y1, 0.0))
-                                if e is not None:
-                                    e.attrs["layer"] = "PLYTEC_PDF_Vectors"
+                        grp = Group(Mesh(), name=f"PDF_Vectors_{path.stem}")
+                        grp.layer = "PLYTEC_PDF_Vectors"
+                        for x0, y0, x1, y1 in segs[:25000]:
+                            grp.mesh.add_edge(QVector3D(x0, y0, 0.0), QVector3D(x1, y1, 0.0))
+                        scene.groups.append(grp)
+
                     self.viewport.history.execute(SnapshotImport(_add_pdf_vectors))
                     self.viewport.notify_scene_changed()
-                    self.viewport.flash_status(f"PDF vectors: {len(segs)} snappable edges imported.", 4000)
+                    if hasattr(self.viewport, "zoom_extents"):
+                        self.viewport.zoom_extents()
+                    self.viewport.flash_status(f"PDF: {len(segs)} snappable vector edges imported (1:100).", 4500)
             except Exception:
                 pass
 
