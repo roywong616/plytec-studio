@@ -390,9 +390,15 @@ class PlytecStudioPanel(QWidget):
         root.setContentsMargins(6, 6, 6, 6)
         root.setSpacing(6)
 
+        hdr_row = QHBoxLayout()
         hdr = QLabel(f"<b>PLYTEC Studio</b> <span style='color:#8896A6'>v{PLUGIN_VERSION}</span>")
         hdr.setTextFormat(Qt.RichText)
-        root.addWidget(hdr)
+        btn_ai = QPushButton("Connect Google AI")
+        btn_ai.setToolTip("Sign in with Google AI Studio to enable AI modeling & drawing analysis")
+        btn_ai.clicked.connect(self._connect_google_ai)
+        hdr_row.addWidget(hdr, 1)
+        hdr_row.addWidget(btn_ai)
+        root.addLayout(hdr_row)
 
         self.tabs = QTabWidget()
         root.addWidget(self.tabs, 1)
@@ -405,6 +411,30 @@ class PlytecStudioPanel(QWidget):
         self.status_lbl.setWordWrap(True)
         self.status_lbl.setStyleSheet("font-size: 11px; color: #8896A6;")
         root.addWidget(self.status_lbl)
+
+    def _connect_google_ai(self):
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QInputDialog
+        from core.desktop_open import open_url
+        open_url("https://aistudio.google.com/apikey")
+        key, ok = QInputDialog.getText(
+            self,
+            "Connect Google AI (Gemini)",
+            "1. Sign in with your Google Account in the browser that just opened.\n"
+            "2. Click 'Create API key' and paste it below (starts with AIza...):",
+        )
+        if not ok or not key.strip():
+            return
+        s = QSettings()
+        s.setValue("ai/provider", "gemini")
+        s.setValue("ai/api_key", key.strip())
+        s.setValue("ai/model", "gemini-2.5-flash")
+        self.status_lbl.setText("Google AI (Gemini 2.5 Flash) connected! Open the AI tab to prompt or attach drawings.")
+        QMessageBox.information(
+            self,
+            "Google AI Connected",
+            "Gemini 2.5 Flash is now configured.\n\nOpen the AI tab in the side tray to prompt, drop images/drawings, and model directly in 3D.",
+        )
 
     # --- Tab 1: Parametric Modeler ---
     def _build_modeler_tab(self) -> QWidget:
