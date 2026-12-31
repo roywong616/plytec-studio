@@ -576,7 +576,7 @@ def system_info(version: str, gl_line: str = "") -> str:
 
     from core.i18n import current_language
 
-    lines = [f"IngeTrazo {version} ({_build()})",
+    lines = [f"PLYTEC Studio {version} ({_build()})",
              f"OS: {_os_name()} ({platform.machine()})",
              f"Python: {platform.python_version()}",
              f"Qt: {qVersion()}, PySide6: {PySide6.__version__}"]
@@ -625,7 +625,7 @@ def _os_name() -> str:
 class AboutDialog(QDialog):
     def __init__(self, parent, version: str, gl_line: str = "") -> None:
         super().__init__(parent)
-        self.setWindowTitle(tr("About IngeTrazo"))
+        self.setWindowTitle(tr("About PLYTEC Studio"))
         self.setMinimumWidth(480)
         outer = QHBoxLayout(self)
         outer.setContentsMargins(18, 18, 18, 14)
@@ -662,7 +662,7 @@ class AboutDialog(QDialog):
         from core.update_check import RELEASES_PAGE
         news_text = tr("What's New")
         news = f" · <a href='{RELEASES_PAGE}'>{news_text}</a>"
-        para("<b style='font-size:15px'>IngeTrazo</b> "
+        para("<b style='font-size:15px'>PLYTEC Studio</b> "
              f"{tr('Version')} {version}{news}{gl}<br>"
              f"{tr('Free 3D modeler for architecture, engineering and 3D design.')}<br>"
              f"{tr('Created by')} <b>Marco Sumari Tellez</b> — "

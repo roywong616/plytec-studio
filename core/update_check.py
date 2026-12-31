@@ -43,6 +43,8 @@ class Release:
     date: str
     notes: str
     url: str
+    asset_url: str = ""
+    asset_name: str = ""
 
 
 def parse_version(text: str) -> tuple[int, ...]:
@@ -60,6 +62,20 @@ def is_newer(remote: str, local: str = __version__) -> bool:
     return a + (0,) * (width - len(a)) > b + (0,) * (width - len(b))
 
 
+def _pick_platform_asset(assets: list) -> tuple[str, str]:
+    want = ".dmg" if sys.platform == "darwin" else ".zip" if sys.platform == "win32" else ""
+    if not want or not isinstance(assets, list):
+        return "", ""
+    for a in assets:
+        if not isinstance(a, dict):
+            continue
+        name = str(a.get("name") or "")
+        dl = str(a.get("browser_download_url") or "")
+        if name.lower().endswith(want) and "plytec-studio" in name.lower() and dl.startswith("https://"):
+            return dl, name
+    return "", ""
+
+
 def parse_release(payload: dict) -> Release:
     """The fields we show, from GitHub's answer. The address only comes from
     the answer when it is this project's own release page."""
@@ -73,10 +89,13 @@ def parse_release(payload: dict) -> Release:
     url = str(payload.get("html_url") or "")
     if not url.startswith(RELEASES_PAGE + "/"):
         url = RELEASES_PAGE + "/latest"
+    asset_url, asset_name = _pick_platform_asset(payload.get("assets") or [])
     return Release(version=version,
                    date=str(payload.get("published_at") or "")[:10],
                    notes=str(payload.get("body") or ""),
-                   url=url)
+                   url=url,
+                   asset_url=asset_url,
+                   asset_name=asset_name)
 
 
 def fetch_latest(timeout: float = TIMEOUT) -> Release:

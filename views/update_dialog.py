@@ -57,6 +57,7 @@ class UpdateDialog(QDialog):
         self.notes.setMarkdown(release.notes)
         col.addWidget(self.notes, 1)
 
+        self.progress = None
         row = QHBoxLayout()
         self.skip_button = QPushButton(tr("Skip This Version"))
         self.skip_button.clicked.connect(self._skip)
@@ -65,7 +66,8 @@ class UpdateDialog(QDialog):
         self.later_button = QPushButton(tr("Remind Me Later"))
         self.later_button.clicked.connect(self.reject)
         row.addWidget(self.later_button)
-        self.download_button = QPushButton(tr("Download"))
+        btn_label = tr("Update && Restart Now") if getattr(release, "asset_url", "") and getattr(__import__("sys"), "frozen", False) else tr("Download")
+        self.download_button = QPushButton(btn_label)
         self.download_button.setDefault(True)
         self.download_button.clicked.connect(self._download)
         row.addWidget(self.download_button)
@@ -76,9 +78,105 @@ class UpdateDialog(QDialog):
         self.reject()
 
     def _download(self) -> None:
+        import sys
+        if getattr(self.release, "asset_url", "") and getattr(sys, "frozen", False):
+            self._start_direct_update()
+            return
         from core.desktop_open import open_url
         open_url(self.release.url)
         self.accept()
+
+    def _start_direct_update(self) -> None:
+        from PySide6.QtWidgets import QProgressBar
+        if self.progress is None:
+            self.progress = QProgressBar(self)
+            self.progress.setRange(0, 100)
+            self.layout().insertWidget(self.layout().count() - 1, self.progress)
+        self.download_button.setEnabled(False)
+        self.skip_button.setEnabled(False)
+        self.later_button.setEnabled(False)
+        self.download_button.setText(tr("Updating…"))
+
+        def worker():
+            import os
+            import shutil
+            import subprocess
+            import sys
+            import tempfile
+            import urllib.request
+            import zipfile
+            from pathlib import Path
+            from core.tls import https_context
+
+            try:
+                tmp_dir = Path(tempfile.mkdtemp(prefix="plytec_upd_"))
+                dest = tmp_dir / self.release.asset_name
+                req = urllib.request.Request(self.release.asset_url, headers={"User-Agent": update_check.USER_AGENT})
+                with urllib.request.urlopen(req, timeout=60, context=https_context()) as resp:
+                    total = int(resp.headers.get("Content-Length") or 0)
+                    done = 0
+                    with dest.open("wb") as f:
+                        while True:
+                            chunk = resp.read(65536)
+                            if not chunk:
+                                break
+                            f.write(chunk)
+                            done += len(chunk)
+                            if total > 0:
+                                pct = min(99, int(done * 100 / total))
+                                QTimer.singleShot(0, lambda p=pct: self.progress.setValue(p))
+
+                QTimer.singleShot(0, lambda: self.progress.setValue(100))
+
+                if sys.platform == "darwin":
+                    # Mount DMG, copy PLYTEC Studio.app over current .app, detach, relaunch
+                    mnt = tmp_dir / "mnt"
+                    mnt.mkdir(exist_ok=True)
+                    subprocess.run(["hdiutil", "attach", str(dest), "-mountpoint", str(mnt), "-nobrowse", "-quiet"], check=True)
+                    src_app = mnt / "PLYTEC Studio.app"
+                    # sys.executable -> .../PLYTEC Studio.app/Contents/MacOS/PLYTEC Studio
+                    cur_app = Path(sys.executable).resolve().parents[2]
+                    if not str(cur_app).endswith(".app"):
+                        cur_app = Path("/Applications/PLYTEC Studio.app")
+                    script = (
+                        f"sleep 1\n"
+                        f"rm -rf '{cur_app}'\n"
+                        f"ditto '{src_app}' '{cur_app}'\n"
+                        f"hdiutil detach '{mnt}' -quiet || true\n"
+                        f"open -n '{cur_app}'\n"
+                    )
+                    sh = tmp_dir / "apply.sh"
+                    sh.write_text(script, encoding="utf-8")
+                    subprocess.Popen(["/bin/bash", str(sh)], start_new_session=True)
+                    QTimer.singleShot(0, QApplication.quit)
+                elif sys.platform == "win32":
+                    ext_dir = tmp_dir / "ext"
+                    with zipfile.ZipFile(dest, "r") as zf:
+                        zf.extractall(ext_dir)
+                    app_dir = Path(sys.executable).resolve().parent
+                    pid = os.getpid()
+                    bat = tmp_dir / "apply.bat"
+                    bat.write_text(
+                        f"@echo off\r\n"
+                        f":wait\r\n"
+                        f"tasklist /FI \"PID eq {pid}\" 2>NUL | find /I \"{pid}\" >NUL\r\n"
+                        f"if not errorlevel 1 (timeout /t 1 /nobreak >NUL & goto wait)\r\n"
+                        f"xcopy /E /Y /I \"{ext_dir}\\*\" \"{app_dir}\\\" >NUL\r\n"
+                        f"start \"\" \"{app_dir}\\PLYTEC Studio.exe\"\r\n",
+                        encoding="utf-8",
+                    )
+                    subprocess.Popen(["cmd", "/c", str(bat)], creationflags=0x08000000, start_new_session=True)
+                    QTimer.singleShot(0, QApplication.quit)
+            except Exception as exc:
+                QTimer.singleShot(0, lambda m=str(exc): (
+                    QMessageBox.warning(self, tr("Update Failed"), m),
+                    self.download_button.setEnabled(True),
+                    self.skip_button.setEnabled(True),
+                    self.later_button.setEnabled(True),
+                    self.download_button.setText(tr("Retry Update")),
+                ))
+
+        threading.Thread(target=worker, daemon=True).start()
 
 
 class _Check(QObject):
