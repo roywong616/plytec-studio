@@ -12507,24 +12507,63 @@ class MainWindow(QMainWindow):
             return self._import_pdf_path(path)
 
     def _import_pdf_path(self, path: Path) -> bool:
-        """Render page 1 of a PDF plan into a temporary PNG and place it as an image plane."""
+        """Render page 1 of a PDF plan as a reference image AND extract vector snap edges."""
         try:
             import tempfile
             from PySide6.QtCore import QSize
+            from PySide6.QtGui import QVector3D
             from PySide6.QtPdf import QPdfDocument
             doc = QPdfDocument(self)
-            err = doc.load(str(path))
+            doc.load(str(path))
             if doc.pageCount() <= 0:
                 QMessageBox.warning(self, tr("Import PDF"), tr("Could not read pages from '{name}'.", name=path.name))
                 return False
             pt = doc.pagePointSize(0)
+            w_pt, h_pt = float(pt.width()), float(pt.height())
             scale = 200.0 / 72.0
-            img = doc.render(0, QSize(max(100, int(pt.width() * scale)), max(100, int(pt.height() * scale))))
+            img = doc.render(0, QSize(max(100, int(w_pt * scale)), max(100, int(h_pt * scale))))
             if img.isNull():
                 QMessageBox.warning(self, tr("Import PDF"), tr("Failed to render '{name}'.", name=path.name))
                 return False
             tmp = Path(tempfile.gettempdir()) / f"plytec_pdf_{path.stem}.png"
             img.save(str(tmp), "PNG")
+
+            # Extract vector linework from PDF for real endpoint/midpoint/intersection snapping
+            try:
+                import fitz  # PyMuPDF
+                from core.history import SnapshotImport
+                from core.layers import Layer
+                pdf = fitz.open(str(path))
+                page = pdf[0]
+                drawings = page.get_drawings()
+                # Convert PDF points (72 dpi) -> metres at 1:100 architectural scale (1 pt = 0.0352778 m)
+                pt_to_m = 0.0254 / 72.0 * 100.0
+                segs = []
+                for d in drawings:
+                    for item in d.get("items", []):
+                        kind = item[0]
+                        if kind == "l":  # line (p1, p2)
+                            p1, p2 = item[1], item[2]
+                            segs.append((p1.x * pt_to_m, (h_pt - p1.y) * pt_to_m, p2.x * pt_to_m, (h_pt - p2.y) * pt_to_m))
+                        elif kind == "re":  # rectangle
+                            r = item[1]
+                            x0, y0, x1, y1 = r.x0 * pt_to_m, (h_pt - r.y1) * pt_to_m, r.x1 * pt_to_m, (h_pt - r.y0) * pt_to_m
+                            segs.extend([(x0, y0, x1, y0), (x1, y0, x1, y1), (x1, y1, x0, y1), (x0, y1, x0, y0)])
+                if segs:
+                    def _add_pdf_vectors(scene):
+                        if not any(ly.name == "PLYTEC_PDF_Vectors" for ly in scene.layers):
+                            scene.layers.append(Layer("PLYTEC_PDF_Vectors"))
+                        for x0, y0, x1, y1 in segs[:15000]:
+                            if abs(x1 - x0) + abs(y1 - y0) > 1e-5:
+                                e = scene.loose_mesh.add_edge(QVector3D(x0, y0, 0.0), QVector3D(x1, y1, 0.0))
+                                if e is not None:
+                                    e.attrs["layer"] = "PLYTEC_PDF_Vectors"
+                    self.viewport.history.execute(SnapshotImport(_add_pdf_vectors))
+                    self.viewport.notify_scene_changed()
+                    self.viewport.flash_status(f"PDF vectors: {len(segs)} snappable edges imported.", 4000)
+            except Exception:
+                pass
+
             return bool(self._start_image_import(tmp))
         except Exception as exc:
             QMessageBox.warning(self, tr("Import PDF"), str(exc))

@@ -24,6 +24,18 @@ jobs:
       - name: Build PLYTEC Studio (Windows)
         run: |
           pyinstaller --noconfirm ingetrazo.spec
+      - name: Bundle LibreDWG (dwg2dxf.exe) on Windows
+        shell: pwsh
+        run: |
+          try {
+            $rel = Invoke-RestMethod "https://api.github.com/repos/LibreDWG/libredwg/releases/latest"
+            $asset = $rel.assets | Where-Object { $_.name -match "win64\.zip$" } | Select-Object -First 1
+            if ($asset) {
+              Invoke-WebRequest $asset.browser_download_url -OutFile libredwg.zip
+              Expand-Archive libredwg.zip -DestinationPath libredwg_tmp -Force
+              Get-ChildItem libredwg_tmp -Recurse -Include "dwg2dxf.exe","*.dll" | Copy-Item -Destination "dist/PLYTEC Studio/" -Force
+            }
+          } catch { Write-Warning "LibreDWG Windows bundle skipped: $_" }
       - name: Package ZIP
         shell: pwsh
         run: |
@@ -40,6 +52,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Install LibreDWG (dwg2dxf)
+        run: |
+          brew install libredwg
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -48,6 +63,7 @@ jobs:
         run: |
           python -m core.macos_accessibility
           pyinstaller --noconfirm ingetrazo.spec
+          cp "$(which dwg2dxf)" "dist/PLYTEC Studio.app/Contents/MacOS/dwg2dxf" || true
       - name: Package DMG
         run: |
           hdiutil create -volname "PLYTEC Studio" -srcfolder "dist/PLYTEC Studio.app" -ov -format UDZO PLYTEC-Studio-macos-arm64.dmg
