@@ -12503,6 +12503,32 @@ class MainWindow(QMainWindow):
             return self._import_dxf_path(path)
         if suffix == ".dwg":
             return self._import_dwg_path(path)
+        if suffix == ".pdf":
+            return self._import_pdf_path(path)
+
+    def _import_pdf_path(self, path: Path) -> bool:
+        """Render page 1 of a PDF plan into a temporary PNG and place it as an image plane."""
+        try:
+            import tempfile
+            from PySide6.QtCore import QSize
+            from PySide6.QtPdf import QPdfDocument
+            doc = QPdfDocument(self)
+            err = doc.load(str(path))
+            if doc.pageCount() <= 0:
+                QMessageBox.warning(self, tr("Import PDF"), tr("Could not read pages from '{name}'.", name=path.name))
+                return False
+            pt = doc.pagePointSize(0)
+            scale = 200.0 / 72.0
+            img = doc.render(0, QSize(max(100, int(pt.width() * scale)), max(100, int(pt.height() * scale))))
+            if img.isNull():
+                QMessageBox.warning(self, tr("Import PDF"), tr("Failed to render '{name}'.", name=path.name))
+                return False
+            tmp = Path(tempfile.gettempdir()) / f"plytec_pdf_{path.stem}.png"
+            img.save(str(tmp), "PNG")
+            return bool(self._start_image_import(tmp))
+        except Exception as exc:
+            QMessageBox.warning(self, tr("Import PDF"), str(exc))
+            return False
         # An existing recovery slot for this document means a session that
         # never got to save it (the invariant in core/autosave.py) — offer
         # the auto-saved copy before loading the file itself.

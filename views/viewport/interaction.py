@@ -535,7 +535,23 @@ class InteractionMixin:
         if callable(image_path) and image_path(ev.mimeData()) is not None:
             ev.acceptProposedAction()
             return
+        if self._cad_pdf_urls(ev.mimeData()):
+            ev.acceptProposedAction()
+            return
         super().dragEnterEvent(ev)
+
+    @staticmethod
+    def _cad_pdf_urls(mime) -> list:
+        from pathlib import Path
+        exts = {".dwg", ".dxf", ".pdf", ".skp", ".igz", ".stl", ".obj", ".dae"}
+        out = []
+        if mime is not None and mime.hasUrls():
+            for u in mime.urls():
+                if u.isLocalFile():
+                    p = Path(u.toLocalFile())
+                    if p.suffix.lower() in exts and p.is_file():
+                        out.append(p)
+        return out
 
     def dragMoveEvent(self, ev) -> None:
         if self._dock_drag(ev):
@@ -547,6 +563,9 @@ class InteractionMixin:
         win = self.window()
         image_path = getattr(win, "image_path_from_mime", None)
         if callable(image_path) and image_path(ev.mimeData()) is not None:
+            ev.acceptProposedAction()
+            return
+        if self._cad_pdf_urls(ev.mimeData()):
             ev.acceptProposedAction()
             return
         super().dragMoveEvent(ev)
@@ -576,6 +595,12 @@ class InteractionMixin:
             pos = ev.position()
             if start(path, (pos.x(), pos.y())):
                 ev.acceptProposedAction()
+            return
+        cad_files = self._cad_pdf_urls(ev.mimeData())
+        if cad_files and callable(getattr(win, "open_path", None)):
+            for p in cad_files:
+                win.open_path(p)
+            ev.acceptProposedAction()
             return
         super().dropEvent(ev)
 

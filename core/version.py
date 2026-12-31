@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
 """The single source of truth for the application version."""
 
-__version__ = "1.0.5"
+__version__ = "1.0.6"
 
 #: What this program calls itself when it asks a server for something.
 USER_AGENT = f"PLYTECStudio/{__version__}"
